@@ -45,9 +45,11 @@ contract DeployVault is TestnetScript {
         address watched = vm.envAddress("WATCHED_ADDRESS");
         if (owner == watched || deployer == watched) revert WatchedKeyIsAuthority();
         uint256 delay = vm.envUint("UNFREEZE_DELAY_SECONDS");
+        uint256 reserve = vm.envUint("VAULT_BILLING_RESERVE_WEI");
+        uint256 funding = vm.envOr("VAULT_INITIAL_FUNDING_WEI", reserve);
 
         vm.broadcast(key);
-        vault = new Vault(proxy, deployer, owner, delay);
+        vault = new Vault{value: funding}(proxy, deployer, owner, delay, reserve);
     }
 }
 
@@ -72,9 +74,15 @@ contract DeployReactive is TestnetScript {
         address[3] memory vaults = [
             vm.envAddress("BASE_VAULT_ADDRESS"), vm.envAddress("ETH_VAULT_ADDRESS"), vm.envAddress("UNI_VAULT_ADDRESS")
         ];
+        address[2][3] memory tokens = [
+            [vm.envOr("DEMO_TOKEN_ADDRESS", address(0)), vm.envOr("DEMO_TOKEN_B_ADDRESS", address(0))],
+            [vm.envOr("ETH_WATCHED_TOKEN_A", address(0)), vm.envOr("ETH_WATCHED_TOKEN_B", address(0))],
+            [vm.envOr("UNI_WATCHED_TOKEN_A", address(0)), vm.envOr("UNI_WATCHED_TOKEN_B", address(0))]
+        ];
+        uint256 funding = vm.envOr("REACTIVE_INITIAL_FUNDING_WEI", uint256(0));
 
         vm.broadcast(key);
-        reactive = new ReactNet(watched, source, vaults);
+        reactive = new ReactNet{value: funding}(watched, source, vaults, tokens);
         require(!reactive.isReactVm(), "Pinned library could not detect the Reactive system service");
     }
 }

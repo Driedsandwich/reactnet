@@ -2,7 +2,9 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {IPayer} from "reactive-lib/interfaces/IPayer.sol";
 import {IReactive} from "reactive-lib/interfaces/IReactive.sol";
+import {DemoToken} from "../src/DemoAsset.sol";
 import {ReactNet} from "../src/ReactNet.sol";
 import {Vault} from "../src/Vault.sol";
 import {WeightSource} from "../src/WeightSource.sol";
@@ -59,18 +61,31 @@ contract MockSystem is MockBilling {
 }
 
 contract MockProxy is MockBilling {
+    uint64 public overhead = 10_000;
+
+    function setOverhead(uint64 amount) external {
+        overhead = amount;
+    }
+
     function deliver(address target, uint64 gasLimit, bytes memory payload, address rvmId) external {
         requirePaid(target);
         require(payload.length >= 36, "Missing RVM argument");
+        uint64 relayOverhead = overhead;
+        require(gasLimit > relayOverhead, "Callback gas limit exhausted");
         assembly ("memory-safe") {
             mstore(add(payload, 36), rvmId)
         }
-        (bool sent, bytes memory result) = target.call{gas: gasLimit}(payload);
+        uint256 before = gasleft();
+        (bool sent, bytes memory result) = target.call{gas: gasLimit - relayOverhead}(payload);
+        uint256 consumed = before - gasleft() + relayOverhead;
         if (!sent) {
             assembly ("memory-safe") {
                 revert(add(result, 32), mload(result))
             }
         }
+        // Use 1 wei per measured gas unit. A failed payment leaves debt for coverDebt().
+        debt[target] = consumed;
+        try IPayer(payable(target)).pay(consumed) {} catch {}
     }
 }
 
@@ -80,6 +95,7 @@ abstract contract ReactNetTestBase is Test {
     address internal constant RVM_ID = address(0xBEEF);
     address internal constant OWNER = address(0xC01D);
     address internal constant PUBLISHER = address(0xBABE);
+    uint256 internal constant BILLING_RESERVE = 1 ether;
     uint256 internal constant IGNORE = 0xa65f96fc951c35ead38878e0f0b7a3c744a6f5ccc1476b313353ce31712313ad;
     bytes32 internal constant CALLBACK = keccak256("Callback(uint256,address,uint64,bytes)");
     bytes32 internal constant SCORED =
@@ -90,29 +106,35 @@ abstract contract ReactNetTestBase is Test {
     MockSystem internal system;
     Vault[3] internal vaults;
     WeightSource internal source;
+    DemoToken[2] internal tokens;
     ReactNet internal reactor;
     ReactNet internal subscriber;
 
     function setUp() public virtual {
         proxy = new MockProxy();
         source = new WeightSource(PUBLISHER);
+        tokens = [new DemoToken(WATCHED), new DemoToken(WATCHED)];
         for (uint256 i; i < 3; ++i) {
-            vaults[i] = new Vault(address(proxy), RVM_ID, OWNER, 3600);
+            vaults[i] = new Vault{value: BILLING_RESERVE}(address(proxy), RVM_ID, OWNER, 3600, BILLING_RESERVE);
         }
         reactor = newVm();
         vm.etch(SERVICE, address(new MockSystem()).code);
         system = MockSystem(payable(SERVICE));
-        subscriber = new ReactNet(WATCHED, address(source), vaultAddresses());
+        subscriber = new ReactNet{value: 1 wei}(WATCHED, address(source), vaultAddresses(), tokenAddresses());
     }
 
     function vaultAddresses() internal view returns (address[3] memory) {
         return [address(vaults[0]), address(vaults[1]), address(vaults[2])];
     }
 
+    function tokenAddresses() internal view returns (address[2][3] memory) {
+        return [[address(tokens[0]), address(tokens[1])], [address(201), address(202)], [address(201), address(202)]];
+    }
+
     function newVm() internal returns (ReactNet result) {
         bytes memory serviceCode = SERVICE.code;
         if (serviceCode.length != 0) vm.etch(SERVICE, "");
-        result = new ReactNet(WATCHED, address(source), vaultAddresses());
+        result = new ReactNet(WATCHED, address(source), vaultAddresses(), tokenAddresses());
         if (serviceCode.length != 0) vm.etch(SERVICE, serviceCode);
     }
 
@@ -159,7 +181,7 @@ abstract contract ReactNetTestBase is Test {
         input.topic_0 = reactor.TRANSFER_TOPIC();
         input.topic_1 = uint160(WATCHED);
         input.topic_2 = step[3];
-        input._contract = address(uint160(step[4]));
+        input._contract = reactor.watchedTokens(step[0], step[4] - 201);
         input.data = abi.encode(step[5]);
         input.tx_hash = uint256(txHash);
     }

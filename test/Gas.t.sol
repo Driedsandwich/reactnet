@@ -19,7 +19,7 @@ contract GasTest is ReactNetTestBase {
             activate(empty[i], packed);
             activate(full[i], packed);
             for (uint256 j; j < 4; ++j) {
-                full[i].react(transferLog([uint256(0), 100 + j, j, 101 + j, 201 + j, 128], bytes32(j + 1)));
+                full[i].react(transferLog([uint256(0), 100 + j, j, 101 + j, 201 + j % 2, 128], bytes32(j + 1)));
             }
         }
     }
@@ -53,7 +53,7 @@ contract GasTest is ReactNetTestBase {
         uint256 before = gasleft();
         proxy.deliver(address(target), budget, payload, RVM_ID);
         uint256 used = before - gasleft();
-        emit log_named_uint("Mock proxy relay plus fresh Vault.freeze gas", used);
+        emit log_named_uint("Mock proxy relay, fresh Vault.freeze and pay gas", used);
         assertTrue(target.frozen());
         assertLt(used, budget);
 
@@ -67,7 +67,7 @@ contract GasTest is ReactNetTestBase {
     }
 
     function measure(uint256 index) private {
-        IReactive.LogRecord memory input = transferLog([uint256(0), 104, 4, 909, 909, 1 << 63], bytes32(uint256(17)));
+        IReactive.LogRecord memory input = transferLog([uint256(0), 104, 4, 909, 201, 1 << 63], bytes32(uint256(17)));
         ReactNet target = empty[index];
         uint256 before = gasleft();
         target.react(input);

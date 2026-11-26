@@ -123,17 +123,28 @@ test('viem reads paginated ReactVM logs with indexed origin filters', async () =
   }
 })
 
-test('trace correlates the origin and destination receipt hashes', async () => {
+test('trace and explain-freeze report destination receipts with or without ReactVM telemetry', async () => {
   const blockHash = numberToHex(800, { size: 32 })
   const callback = numberToHex(900, { size: 32 })
   const vault = '0x0000000000000000000000000000000000000051'
   const freeze = parseAbiItem('event Frozen(bytes32 indexed originTx, int256 score, uint256 unlockAt)')
   const topics = encodeEventTopics({ abi: [freeze], eventName: 'Frozen', args: { originTx: origin } })
   const event = encodeAbiParameters(parseAbiParameters('int256, uint256'), [4805n, 3705n])
+  let unsupportedReactVmCalls = 0
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(chunk)
     const json = JSON.parse(Buffer.concat(chunks).toString())
+    if (request.url === '/reactvm') {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (json.method === 'eth_blockNumber') {
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: json.id, result: '0x10' }))
+      } else {
+        ++unsupportedReactVmCalls
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: json.id, error: { code: -32601, message: 'Method not found' } }))
+      }
+      return
+    }
     const chain = Number(request.url?.slice(1))
     let result
     switch (json.method) {
@@ -175,14 +186,36 @@ test('trace correlates the origin and destination receipt hashes', async () => {
       BASE_VAULT_ADDRESS: vault, ETH_VAULT_ADDRESS: vault, UNI_VAULT_ADDRESS: vault,
       BASE_VAULT_FROM_BLOCK: '9', ETH_VAULT_FROM_BLOCK: '9', UNI_VAULT_FROM_BLOCK: '9',
     }
-    const { stdout } = await execAsync(process.execPath, ['agent/cli.ts', 'trace', '84532', origin], { env })
-    const output = JSON.parse(stdout)
+    const read = async (settings: NodeJS.ProcessEnv, ...args: string[]) => JSON.parse(
+      (await execAsync(process.execPath, ['agent/cli.ts', ...args], { env: settings })).stdout,
+    )
+    const output = await read(env, 'trace', '84532', origin)
     assert.equal(output.origin.transactionHash, origin)
     assert.equal(output.reaction.decisions[0].reaction.transactionHash, reaction)
     assert.deepEqual(output.destinations.map((item: { transactionHash: string }) => item.transactionHash),
       [callback, callback, null])
     assert.equal(output.destinations[0].gasUsed, '4660')
     assert.equal(output.destinations[0].blockTimestampDeltaSeconds, '5')
+
+    const unavailableEnv = {
+      ...env, REACTNET_SNAPSHOT: '', REACTVM_RPC_URL: `${rpc}/reactvm`, REACTVM_CONTRACT_ADDRESS: vault,
+      REACTVM_FROM_BLOCK: '9',
+    }
+    const fallback = await read(unavailableEnv, 'trace', '84532', origin)
+    assert.equal(fallback.reaction.status, 'unavailable')
+    assert.deepEqual(fallback.reaction.decisions, [])
+    assert.deepEqual(fallback.destinations, output.destinations)
+    assert.ok(unsupportedReactVmCalls > 0)
+
+    const callsAfterFallback = unsupportedReactVmCalls
+    const explanation = await read(unavailableEnv, 'explain-freeze', origin, '84532', '--destinations-only')
+    assert.equal(explanation.status, 'skipped')
+    assert.deepEqual(explanation.decisions, [])
+    assert.equal(explanation.destinations[0].transactionHash, callback)
+    assert.equal(explanation.destinations[0].score, '4805')
+    assert.equal(explanation.destinations[0].unlockAt, '3705')
+    assert.equal(explanation.destinations[2].transactionHash, null)
+    assert.equal(unsupportedReactVmCalls, callsAfterFallback)
   } finally {
     server.close()
   }

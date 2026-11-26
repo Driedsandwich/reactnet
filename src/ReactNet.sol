@@ -12,7 +12,7 @@ contract ReactNet is AbstractReactive {
     uint256 public constant WEIGHT_CHAIN = 84532;
     uint256 public constant TRANSFER_TOPIC = uint256(keccak256("Transfer(address,address,uint256)"));
     uint256 public constant WEIGHTS_TOPIC = uint256(keccak256("WeightsUpdated(bytes)"));
-    uint64 public constant CALLBACK_GAS = 125_000;
+    uint64 public constant CALLBACK_GAS = 1_000_000;
 
     error InvalidConfiguration();
 
@@ -34,24 +34,36 @@ contract ReactNet is AbstractReactive {
     address public immutable watched;
     address public immutable weightSource;
     address[3] public vaults;
+    address[2][3] public watchedTokens;
     uint32 public modelVersion;
     int256 public threshold;
     bytes private model;
     TransferHistory.History private history;
 
-    constructor(address watched_, address weightSource_, address[3] memory vaults_) {
+    constructor(address watched_, address weightSource_, address[3] memory vaults_, address[2][3] memory tokens_)
+        payable {
         if (watched_ == address(0) || weightSource_ == address(0)) revert InvalidConfiguration();
         watched = watched_;
         weightSource = weightSource_;
         vaults = vaults_;
+        watchedTokens = tokens_;
+        bool hasToken = false;
         for (uint256 i; i < 3; ++i) {
             if (vaults_[i] == address(0)) revert InvalidConfiguration();
-            if (!vm) {
-                service.subscribe(
-                    chainId(i), address(0), TRANSFER_TOPIC, uint160(watched_), REACTIVE_IGNORE, REACTIVE_IGNORE
-                );
+            (address first, address second) = (tokens_[i][0], tokens_[i][1]);
+            if (first != address(0) && first == second) revert InvalidConfiguration();
+            for (uint256 j; j < 2; ++j) {
+                address token = tokens_[i][j];
+                if (token == address(0)) continue;
+                hasToken = true;
+                if (!vm) {
+                    service.subscribe(
+                        chainId(i), token, TRANSFER_TOPIC, uint160(watched_), REACTIVE_IGNORE, REACTIVE_IGNORE
+                    );
+                }
             }
         }
+        if (!hasToken) revert InvalidConfiguration();
         if (!vm) {
             service.subscribe(
                 WEIGHT_CHAIN, weightSource_, WEIGHTS_TOPIC, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE
@@ -67,6 +79,7 @@ contract ReactNet is AbstractReactive {
         uint256 chain = chainIndex(log.chain_id);
         if (
             chain == 3 || log.topic_0 != TRANSFER_TOPIC || log._contract == address(0)
+                || (log._contract != watchedTokens[chain][0] && log._contract != watchedTokens[chain][1])
                 || log.topic_1 != uint160(watched) || log.topic_2 > type(uint160).max
                 || (log.topic_3 != 0 && log.topic_3 != REACTIVE_IGNORE) || log.data.length != 32
                 || log.block_number > type(uint64).max || log.log_index > type(uint32).max || log.tx_hash == 0

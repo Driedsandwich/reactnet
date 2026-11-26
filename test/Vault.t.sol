@@ -24,7 +24,7 @@ contract VaultTest is ReactNetTestBase {
     function testTimestampDelayOwnerAndWithdrawalPaths() external {
         Vault vault = vaults[0];
         DemoToken token = new DemoToken(address(vault));
-        vm.deal(address(vault), 1 ether);
+        vm.deal(address(vault), BILLING_RESERVE + 1 wei);
         vm.warp(2000);
         vm.prank(address(proxy));
         vault.freeze(RVM_ID, 250, ORIGIN);
@@ -55,11 +55,11 @@ contract VaultTest is ReactNetTestBase {
         vault.withdraw(OWNER, payable(OWNER), 1);
         vm.stopPrank();
         assertFalse(vault.frozen());
-        assertEq(address(vault).balance, 1 ether - 1 wei);
+        assertEq(address(vault).balance, BILLING_RESERVE);
         assertEq(token.balanceOf(OWNER), 50);
     }
 
-    function testUniqueSignalsExtendDelayAndReplayNeverRelocks() external {
+    function testFreezeDelayIsFixedUntilOwnerUnlocksAndReplayNeverRelocks() external {
         Vault vault = vaults[0];
         vm.warp(2000);
         vm.prank(address(proxy));
@@ -70,13 +70,39 @@ contract VaultTest is ReactNetTestBase {
         assertEq(vault.unlockAt(), 5600);
         vm.prank(address(proxy));
         vault.freeze(RVM_ID, 123, bytes32(uint256(2)));
-        assertEq(vault.unlockAt(), 5700);
-        vm.warp(5700);
+        assertEq(vault.unlockAt(), 5600);
+        vm.warp(5600);
+        vm.prank(address(proxy));
+        vault.freeze(RVM_ID, 789, bytes32(uint256(3)));
+        assertEq(vault.unlockAt(), 5600);
         vm.prank(OWNER);
         vault.unfreeze();
         vm.prank(address(proxy));
-        vault.freeze(RVM_ID, 123, ORIGIN);
+        vault.freeze(RVM_ID, 123, bytes32(uint256(3)));
         assertFalse(vault.frozen());
+        vm.prank(address(proxy));
+        vault.freeze(RVM_ID, 123, bytes32(uint256(4)));
+        assertTrue(vault.frozen());
+        assertEq(vault.unlockAt(), 9200);
+    }
+
+    function testNativeWithdrawalPreservesReserveAvailableForBilling() external {
+        Vault vault = vaults[0];
+        assertEq(address(vault).balance, BILLING_RESERVE);
+        (bool funded,) = address(vault).call{value: 10 wei}("");
+        assertTrue(funded);
+        vm.startPrank(OWNER);
+        vm.expectRevert(Vault.BillingReserve.selector);
+        vault.withdraw(address(0), payable(OWNER), BILLING_RESERVE + 10 wei);
+        vault.withdraw(address(0), payable(OWNER), 10 wei);
+        vm.expectRevert(Vault.BillingReserve.selector);
+        vault.withdraw(address(0), payable(OWNER), 1 wei);
+        vm.stopPrank();
+
+        proxy.setDebt(address(vault), 1 wei);
+        vault.coverDebt();
+        assertEq(proxy.debt(address(vault)), 0);
+        assertEq(address(vault).balance, BILLING_RESERVE - 1 wei);
     }
 
     function testVendorPaymentRejectsOutsideCaller() external {
@@ -111,8 +137,10 @@ contract VaultHandler is Test {
         vault.freeze(rvmId, score, origin);
         if (!seen[origin]) {
             seen[origin] = true;
-            expectedFrozen = true;
-            expectedUnlock = block.timestamp + delay;
+            if (!expectedFrozen) {
+                expectedFrozen = true;
+                expectedUnlock = block.timestamp + delay;
+            }
         }
     }
 
