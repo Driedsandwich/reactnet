@@ -1,0 +1,29 @@
+{
+  "name": "reactnet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "measure": "node agent/cli.ts trace",
+    "reactnet": "node agent/cli.ts",
+    "mcp": "node agent/mcp.ts",
+    "snapshot": "node agent/demo-snapshot.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test agent/smoke.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "viem": "2.52.2",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "typescript": "5.9.3"
+  },
+  "bin": {
+    "reactnet": "agent/cli.ts"
+  }
+}

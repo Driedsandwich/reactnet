@@ -1,0 +1,100 @@
+{
+  "sequence_counts": {
+    "train": 1260,
+    "validation": 540,
+    "held_out": 900
+  },
+  "validation": {
+    "normal_sequences": 300,
+    "false_positive_sequences": 6,
+    "attack_sequences": 240,
+    "missed_attack_sequences": 101,
+    "attack_sequences_with_early_alert": 0,
+    "by_category": {
+      "usual": {
+        "sequences": 60,
+        "detected": 0
+      },
+      "busy_known": {
+        "sequences": 60,
+        "detected": 1
+      },
+      "large_known": {
+        "sequences": 60,
+        "detected": 0
+      },
+      "new_benign": {
+        "sequences": 60,
+        "detected": 2
+      },
+      "multi_chain": {
+        "sequences": 60,
+        "detected": 3
+      },
+      "burst": {
+        "sequences": 60,
+        "detected": 60
+      },
+      "mixed": {
+        "sequences": 60,
+        "detected": 56
+      },
+      "slow": {
+        "sequences": 60,
+        "detected": 0
+      },
+      "sparse": {
+        "sequences": 60,
+        "detected": 23
+      }
+    }
+  },
+  "held_out": {
+    "normal_sequences": 500,
+    "false_positive_sequences": 6,
+    "attack_sequences": 400,
+    "missed_attack_sequences": 173,
+    "attack_sequences_with_early_alert": 1,
+    "by_category": {
+      "usual": {
+        "sequences": 100,
+        "detected": 0
+      },
+      "busy_known": {
+        "sequences": 100,
+        "detected": 1
+      },
+      "large_known": {
+        "sequences": 100,
+        "detected": 1
+      },
+      "new_benign": {
+        "sequences": 100,
+        "detected": 1
+      },
+      "multi_chain": {
+        "sequences": 100,
+        "detected": 3
+      },
+      "burst": {
+        "sequences": 100,
+        "detected": 100
+      },
+      "mixed": {
+        "sequences": 100,
+        "detected": 90
+      },
+      "slow": {
+        "sequences": 100,
+        "detected": 0
+      },
+      "sparse": {
+        "sequences": 100,
+        "detected": 37
+      }
+    }
+  },
+  "float_comparison_count": 10856,
+  "max_float_error_fixed_units": 8.844296048331671,
+  "vector_count": 40
+}
