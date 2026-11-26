@@ -7,7 +7,7 @@ import {ReactNetTestBase, MockSystem, MockBilling} from "./Support.sol";
 import {WeightSource} from "../src/WeightSource.sol";
 import {FixedNet} from "../src/FixedNet.sol";
 import {Vault} from "../src/Vault.sol";
-import {DemoToken} from "../src/DemoToken.sol";
+import {DemoToken} from "../src/DemoAsset.sol";
 
 contract ReactNetTest is ReactNetTestBase {
     struct Point {

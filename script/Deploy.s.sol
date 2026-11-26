@@ -5,7 +5,7 @@ import {Script} from "forge-std/Script.sol";
 import {ReactNet} from "../src/ReactNet.sol";
 import {Vault} from "../src/Vault.sol";
 import {WeightSource} from "../src/WeightSource.sol";
-import {DemoToken} from "../src/DemoToken.sol";
+import {DemoToken} from "../src/DemoAsset.sol";
 
 abstract contract TestnetScript is Script {
     error UnknownDestination(uint256 chain);
