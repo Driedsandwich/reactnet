@@ -15,13 +15,13 @@ async function read(task: () => Promise<unknown>) {
 }
 
 server.registerTool('current_score', {
-  description: 'Read the most recent ReactVM transfer score, feature values, signed contributions and decision.',
+  description: 'Read the most recent Lasna transfer score, feature values, signed contributions and decision.',
   inputSchema: {},
   annotations,
 }, () => read(currentScore))
 
 server.registerTool('model_version', {
-  description: 'Read the model version actually activated in the ReactVM, its width, threshold and packed model hash.',
+  description: 'Read the model version activated on Lasna, its width, threshold and packed model hash.',
   inputSchema: {},
   annotations,
 }, () => read(modelVersion))

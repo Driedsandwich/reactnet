@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity 0.8.29;
 
 // Minimal, faucet-free transfer source for the recorded hackathon demo.
 contract DemoToken {

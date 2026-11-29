@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity 0.8.29;
 
-import {AbstractCallback} from "reactive-lib/abstract-base/AbstractCallback.sol";
+import {AbstractCallback} from "@reactive/src/base/AbstractCallback.sol";
+import {IPayable} from "@reactive/src/interfaces/IPayable.sol";
 
 interface IERC20Transfer {
     function transfer(address to, uint256 amount) external returns (bool);
@@ -25,15 +26,14 @@ contract Vault is AbstractCallback {
     uint256 public unlockAt;
     mapping(bytes32 originTx => bool processed) public processed;
 
-    constructor(address proxy, address reactiveDeployer, address owner_, uint256 delaySeconds_, uint256 billingReserve_)
+    constructor(IPayable proxy_, address reactive_, address owner_, uint256 delaySeconds_, uint256 billingReserve_)
         payable
-        AbstractCallback(proxy)
+        AbstractCallback(proxy_, reactive_)
     {
         if (
-            proxy == address(0) || reactiveDeployer == address(0) || owner_ == address(0) || delaySeconds_ == 0
+            address(proxy_) == address(0) || reactive_ == address(0) || owner_ == address(0) || delaySeconds_ == 0
                 || delaySeconds_ > 365 days || billingReserve_ == 0
         ) revert InvalidConfiguration();
-        rvm_id = reactiveDeployer;
         owner = owner_;
         delaySeconds = delaySeconds_;
         billingReserve = billingReserve_;
@@ -44,7 +44,15 @@ contract Vault is AbstractCallback {
         _;
     }
 
-    function freeze(address rvmId, int256 score, bytes32 originTx) external authorizedSenderOnly rvmIdOnly(rvmId) {
+    function coverDebt() external onlyOwner {
+        _coverDebt();
+    }
+
+    function freeze(address reactive_, int256 score, bytes32 originTx)
+        external
+        onlyServiceProvider
+        onlyCallbackSender(reactive_)
+    {
         if (processed[originTx]) return;
         processed[originTx] = true;
         if (!frozen) {

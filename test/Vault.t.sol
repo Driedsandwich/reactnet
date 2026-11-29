@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity 0.8.29;
 
+import {AbstractCallback} from "@reactive/src/base/AbstractCallback.sol";
+import {AbstractPayer} from "@reactive/src/base/AbstractPayer.sol";
 import {Test} from "forge-std/Test.sol";
 import {DemoToken} from "../src/DemoAsset.sol";
 import {Vault} from "../src/Vault.sol";
@@ -9,15 +11,17 @@ import {ReactNetTestBase} from "./Support.sol";
 contract VaultTest is ReactNetTestBase {
     bytes32 private constant ORIGIN = bytes32(uint256(1));
 
-    function testProxyAndRvmIdAreBothRequired() external {
-        vm.expectRevert(bytes("Authorized sender only"));
-        vaults[0].freeze(RVM_ID, 123, ORIGIN);
-        vm.expectRevert(bytes("Authorized RVM ID only"));
+    function testProxyAndReactiveSenderAreBothRequired() external {
+        vm.expectRevert(abi.encodeWithSelector(AbstractPayer.NotAuthorized.selector, address(this), address(proxy)));
+        vaults[0].freeze(address(reactor), 123, ORIGIN);
+        vm.expectRevert(
+            abi.encodeWithSelector(AbstractCallback.CallbackNotAuthorized.selector, OWNER, address(reactor))
+        );
         vm.prank(address(proxy));
         vaults[0].freeze(OWNER, 123, ORIGIN);
         assertFalse(vaults[0].frozen());
         vm.prank(address(proxy));
-        vaults[0].freeze(RVM_ID, 123, ORIGIN);
+        vaults[0].freeze(address(reactor), 123, ORIGIN);
         assertTrue(vaults[0].frozen());
     }
 
@@ -27,7 +31,7 @@ contract VaultTest is ReactNetTestBase {
         vm.deal(address(vault), BILLING_RESERVE + 1 wei);
         vm.warp(2000);
         vm.prank(address(proxy));
-        vault.freeze(RVM_ID, 250, ORIGIN);
+        vault.freeze(address(reactor), 250, ORIGIN);
         assertEq(vault.unlockAt(), 5600);
 
         vm.expectRevert(Vault.UnauthorizedOwner.selector);
@@ -63,25 +67,25 @@ contract VaultTest is ReactNetTestBase {
         Vault vault = vaults[0];
         vm.warp(2000);
         vm.prank(address(proxy));
-        vault.freeze(RVM_ID, 123, ORIGIN);
+        vault.freeze(address(reactor), 123, ORIGIN);
         vm.warp(2100);
         vm.prank(address(proxy));
-        vault.freeze(RVM_ID, 456, ORIGIN);
+        vault.freeze(address(reactor), 456, ORIGIN);
         assertEq(vault.unlockAt(), 5600);
         vm.prank(address(proxy));
-        vault.freeze(RVM_ID, 123, bytes32(uint256(2)));
+        vault.freeze(address(reactor), 123, bytes32(uint256(2)));
         assertEq(vault.unlockAt(), 5600);
         vm.warp(5600);
         vm.prank(address(proxy));
-        vault.freeze(RVM_ID, 789, bytes32(uint256(3)));
+        vault.freeze(address(reactor), 789, bytes32(uint256(3)));
         assertEq(vault.unlockAt(), 5600);
         vm.prank(OWNER);
         vault.unfreeze();
         vm.prank(address(proxy));
-        vault.freeze(RVM_ID, 123, bytes32(uint256(3)));
+        vault.freeze(address(reactor), 123, bytes32(uint256(3)));
         assertFalse(vault.frozen());
         vm.prank(address(proxy));
-        vault.freeze(RVM_ID, 123, bytes32(uint256(4)));
+        vault.freeze(address(reactor), 123, bytes32(uint256(4)));
         assertTrue(vault.frozen());
         assertEq(vault.unlockAt(), 9200);
     }
@@ -100,33 +104,36 @@ contract VaultTest is ReactNetTestBase {
         vm.stopPrank();
 
         proxy.setDebt(address(vault), 1 wei);
+        vm.expectRevert(Vault.UnauthorizedOwner.selector);
+        vault.coverDebt();
+        vm.prank(OWNER);
         vault.coverDebt();
         assertEq(proxy.debt(address(vault)), 0);
         assertEq(address(vault).balance, BILLING_RESERVE - 1 wei);
     }
 
     function testVendorPaymentRejectsOutsideCaller() external {
-        vm.expectRevert(bytes("Authorized sender only"));
+        vm.expectRevert(abi.encodeWithSelector(AbstractPayer.NotAuthorized.selector, address(this), address(proxy)));
         vaults[0].pay(0);
-        vm.expectRevert(bytes("Authorized sender only"));
-        subscriber.pay(0);
+        vm.expectRevert(abi.encodeWithSelector(AbstractPayer.NotAuthorized.selector, address(this), SYSTEM_ADDRESS));
+        reactor.pay(0);
     }
 }
 
 contract VaultHandler is Test {
     Vault public immutable vault;
     address private immutable proxy;
-    address private immutable rvmId;
+    address private immutable reactive;
     address private immutable owner;
     uint256 private immutable delay;
     mapping(bytes32 => bool) public seen;
     uint256 public expectedUnlock;
     bool public expectedFrozen;
 
-    constructor(Vault vault_, address proxy_, address rvmId_, address owner_) {
+    constructor(Vault vault_, address proxy_, address reactive_, address owner_) {
         vault = vault_;
         proxy = proxy_;
-        rvmId = rvmId_;
+        reactive = reactive_;
         owner = owner_;
         delay = vault_.delaySeconds();
     }
@@ -134,7 +141,7 @@ contract VaultHandler is Test {
     function signal(uint256 id, int256 score) external {
         bytes32 origin = bytes32(1 + id % 32);
         vm.prank(proxy);
-        vault.freeze(rvmId, score, origin);
+        vault.freeze(reactive, score, origin);
         if (!seen[origin]) {
             seen[origin] = true;
             if (!expectedFrozen) {
@@ -156,7 +163,7 @@ contract VaultHandler is Test {
     }
 
     function attack(uint256 id) external {
-        bytes memory payload = abi.encodeCall(Vault.freeze, (rvmId, 0, bytes32(id)));
+        bytes memory payload = abi.encodeCall(Vault.freeze, (reactive, 0, bytes32(id)));
         (bool succeeded,) = address(vault).call(payload);
         assertFalse(succeeded);
         (succeeded,) = address(vault).call(abi.encodeCall(Vault.unfreeze, ()));
@@ -169,7 +176,7 @@ contract VaultInvariant is ReactNetTestBase {
 
     function setUp() public override {
         super.setUp();
-        handler = new VaultHandler(vaults[0], address(proxy), RVM_ID, OWNER);
+        handler = new VaultHandler(vaults[0], address(proxy), address(reactor), OWNER);
         targetContract(address(handler));
     }
 

@@ -75,7 +75,7 @@ test('MCP stdio exposes and runs all three read tools', async () => {
   }
 })
 
-test('viem reads paginated ReactVM logs with indexed origin filters', async () => {
+test('viem reads paginated Lasna logs with indexed origin filters', async () => {
   const reactAddress = '0x0000000000000000000000000000000000000042'
   const blockHash = numberToHex(501, { size: 32 })
   const calls: string[] = []
@@ -87,6 +87,7 @@ test('viem reads paginated ReactVM logs with indexed origin filters', async () =
     for await (const chunk of request) chunks.push(chunk)
     const json = JSON.parse(Buffer.concat(chunks).toString())
     let result
+    if (json.method === 'eth_chainId') result = numberToHex(5318007)
     if (json.method === 'eth_blockNumber') result = '0x12'
     if (json.method === 'eth_getLogs') {
       const { fromBlock, toBlock, topics, address } = json.params[0]
@@ -110,8 +111,8 @@ test('viem reads paginated ReactVM logs with indexed origin filters', async () =
     const address = server.address()
     assert.ok(address && typeof address === 'object')
     const env = {
-      ...process.env, REACTNET_SNAPSHOT: '', REACTVM_RPC_URL: `http://127.0.0.1:${address.port}`,
-      REACTVM_CONTRACT_ADDRESS: reactAddress, REACTVM_FROM_BLOCK: '9', REACTVM_LOG_PAGE_SIZE: '3',
+      ...process.env, REACTNET_SNAPSHOT: '', LASNA_RPC_URL: `http://127.0.0.1:${address.port}`,
+      REACTIVE_ADDRESS: reactAddress, REACTIVE_FROM_BLOCK: '9', REACTNET_LOG_PAGE_SIZE: '3',
     }
     const { stdout } = await execAsync(process.execPath, ['agent/cli.ts', 'explain-freeze', origin, '84532'], { env })
     const { decisions } = JSON.parse(stdout)
@@ -123,24 +124,26 @@ test('viem reads paginated ReactVM logs with indexed origin filters', async () =
   }
 })
 
-test('trace and explain-freeze report destination receipts with or without ReactVM telemetry', async () => {
+test('trace and explain-freeze report destination receipts with or without Lasna telemetry', async () => {
   const blockHash = numberToHex(800, { size: 32 })
   const callback = numberToHex(900, { size: 32 })
   const vault = '0x0000000000000000000000000000000000000051'
   const freeze = parseAbiItem('event Frozen(bytes32 indexed originTx, int256 score, uint256 unlockAt)')
   const topics = encodeEventTopics({ abi: [freeze], eventName: 'Frozen', args: { originTx: origin } })
   const event = encodeAbiParameters(parseAbiParameters('int256, uint256'), [4805n, 3705n])
-  let unsupportedReactVmCalls = 0
+  let unsupportedLasnaCalls = 0
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(chunk)
     const json = JSON.parse(Buffer.concat(chunks).toString())
-    if (request.url === '/reactvm') {
+    if (request.url === '/lasna') {
       response.writeHead(200, { 'content-type': 'application/json' })
-      if (json.method === 'eth_blockNumber') {
+      if (json.method === 'eth_chainId') {
+        response.end(JSON.stringify({ jsonrpc: '2.0', id: json.id, result: numberToHex(5318007) }))
+      } else if (json.method === 'eth_blockNumber') {
         response.end(JSON.stringify({ jsonrpc: '2.0', id: json.id, result: '0x10' }))
       } else {
-        ++unsupportedReactVmCalls
+        ++unsupportedLasnaCalls
         response.end(JSON.stringify({ jsonrpc: '2.0', id: json.id, error: { code: -32601, message: 'Method not found' } }))
       }
       return
@@ -180,7 +183,7 @@ test('trace and explain-freeze report destination receipts with or without React
     assert.ok(address && typeof address === 'object')
     const rpc = `http://127.0.0.1:${address.port}`
     const env = {
-      ...process.env, REACTNET_SNAPSHOT: snapshot, REACTVM_LOG_PAGE_SIZE: '32',
+      ...process.env, REACTNET_SNAPSHOT: snapshot, REACTNET_LOG_PAGE_SIZE: '32',
       BASE_SEPOLIA_RPC_URL: `${rpc}/84532`, ETHEREUM_SEPOLIA_RPC_URL: `${rpc}/11155111`,
       UNICHAIN_SEPOLIA_RPC_URL: `${rpc}/1301`,
       BASE_VAULT_ADDRESS: vault, ETH_VAULT_ADDRESS: vault, UNI_VAULT_ADDRESS: vault,
@@ -198,16 +201,16 @@ test('trace and explain-freeze report destination receipts with or without React
     assert.equal(output.destinations[0].blockTimestampDeltaSeconds, '5')
 
     const unavailableEnv = {
-      ...env, REACTNET_SNAPSHOT: '', REACTVM_RPC_URL: `${rpc}/reactvm`, REACTVM_CONTRACT_ADDRESS: vault,
-      REACTVM_FROM_BLOCK: '9',
+      ...env, REACTNET_SNAPSHOT: '', LASNA_RPC_URL: `${rpc}/lasna`, REACTIVE_ADDRESS: vault,
+      REACTIVE_FROM_BLOCK: '9',
     }
     const fallback = await read(unavailableEnv, 'trace', '84532', origin)
     assert.equal(fallback.reaction.status, 'unavailable')
     assert.deepEqual(fallback.reaction.decisions, [])
     assert.deepEqual(fallback.destinations, output.destinations)
-    assert.ok(unsupportedReactVmCalls > 0)
+    assert.ok(unsupportedLasnaCalls > 0)
 
-    const callsAfterFallback = unsupportedReactVmCalls
+    const callsAfterFallback = unsupportedLasnaCalls
     const explanation = await read(unavailableEnv, 'explain-freeze', origin, '84532', '--destinations-only')
     assert.equal(explanation.status, 'skipped')
     assert.deepEqual(explanation.decisions, [])
@@ -215,7 +218,7 @@ test('trace and explain-freeze report destination receipts with or without React
     assert.equal(explanation.destinations[0].score, '4805')
     assert.equal(explanation.destinations[0].unlockAt, '3705')
     assert.equal(explanation.destinations[2].transactionHash, null)
-    assert.equal(unsupportedReactVmCalls, callsAfterFallback)
+    assert.equal(unsupportedLasnaCalls, callsAfterFallback)
   } finally {
     server.close()
   }

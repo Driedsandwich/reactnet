@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity 0.8.29;
 
+import {AbstractPayer} from "@reactive/src/base/AbstractPayer.sol";
+import {ISystemContract} from "@reactive/src/interfaces/ISystemContract.sol";
 import {Vm} from "forge-std/Vm.sol";
-import {IReactive} from "reactive-lib/interfaces/IReactive.sol";
+import {IReactive} from "@reactive/src/interfaces/IReactive.sol";
 import {ReactNetTestBase, MockSystem, MockBilling} from "./Support.sol";
 import {WeightSource} from "../src/WeightSource.sol";
 import {FixedNet} from "../src/FixedNet.sol";
@@ -21,15 +23,12 @@ contract ReactNetTest is ReactNetTestBase {
         bool freezeRequested;
     }
 
-    function testConfiguredTokenSubscriptionsAndVmOnly() external {
-        assertFalse(subscriber.isReactVm());
-        assertTrue(reactor.isReactVm());
-        assertEq(address(subscriber).balance, 1 wei);
-        assertEq(system.count(address(reactor)), 0);
-        assertEq(system.count(address(subscriber)), 7);
+    function testConfiguredTokenSubscriptionsAndOnlySystem() external {
+        assertEq(address(reactor).balance, 1 wei);
+        assertEq(system.count(address(reactor)), 7);
         for (uint256 i; i < 3; ++i) {
             for (uint256 j; j < 2; ++j) {
-                MockSystem.Filter memory f = system.filter(address(subscriber), i * 2 + j);
+                MockSystem.Filter memory f = system.filter(address(reactor), i * 2 + j);
                 assertEq(f.chain, reactor.chainId(i));
                 assertEq(f.emitter, reactor.watchedTokens(i, j));
                 assertNotEq(f.emitter, address(0));
@@ -39,7 +38,7 @@ contract ReactNetTest is ReactNetTestBase {
                 assertEq(f.topic3, IGNORE);
             }
         }
-        MockSystem.Filter memory update = system.filter(address(subscriber), 6);
+        MockSystem.Filter memory update = system.filter(address(reactor), 6);
         assertEq(update.chain, 84532);
         assertEq(update.emitter, address(source));
         assertEq(update.topic0, reactor.WEIGHTS_TOPIC());
@@ -48,24 +47,55 @@ contract ReactNetTest is ReactNetTestBase {
         assertEq(update.topic3, IGNORE);
 
         IReactive.LogRecord memory input = simpleTransfer();
-        vm.expectRevert(bytes("VM only"));
-        subscriber.react(input);
+        vm.expectRevert(abi.encodeWithSelector(AbstractPayer.NotAuthorized.selector, address(this), SYSTEM_ADDRESS));
+        reactor.react(input);
+    }
+
+    function testOnlyOwnerCanWireAllVaultsAndReactionsBeforeWiringStillUpdateState() external {
+        ReactNet pending = new ReactNet(WATCHED, address(source), tokenAddresses());
+        address[3] memory destinations = vaultAddresses();
+        vm.expectRevert(ReactNet.UnauthorizedOwner.selector);
+        vm.prank(WATCHED);
+        pending.setVaults(destinations);
+        destinations[1] = address(0);
+        vm.expectRevert(ReactNet.InvalidConfiguration.selector);
+        pending.setVaults(destinations);
+        assertEq(pending.vaults(0), address(0));
+
+        activate(pending, constantModel(1, 1, -1, 0));
+        vm.recordLogs();
+        IReactive.LogRecord memory input = simpleTransfer();
+        reactAsSystem(pending, input);
+        Vm.Log[] memory beforeWiring = vm.getRecordedLogs();
+        assertEq(pending.modelVersion(), 1);
+        assertEq(beforeWiring.length, 1);
+        assertFalse(abi.decode(beforeWiring[0].data, (Point)).freezeRequested);
+
+        pending.setVaults(vaultAddresses());
+        ++input.logIndex;
+        vm.recordLogs();
+        reactAsSystem(pending, input);
+        Vm.Log[] memory afterWiring = vm.getRecordedLogs();
+        assertEq(afterWiring.length, 4);
+        Point memory point = abi.decode(afterWiring[0].data, (Point));
+        assertTrue(point.freezeRequested);
+        assertEq(point.features[2], 1024);
     }
 
     function testEmptySlotsSkipSubscriptionsAndInvalidListsRevert() external {
         address[2][3] memory allowed;
         vm.expectRevert(ReactNet.InvalidConfiguration.selector);
-        new ReactNet(WATCHED, address(source), vaultAddresses(), allowed);
+        new ReactNet(WATCHED, address(source), allowed);
 
         allowed[0][0] = address(tokens[0]);
-        ReactNet baseOnly = new ReactNet(WATCHED, address(source), vaultAddresses(), allowed);
+        ReactNet baseOnly = new ReactNet(WATCHED, address(source), allowed);
         assertEq(system.count(address(baseOnly)), 2);
         assertEq(system.filter(address(baseOnly), 0).emitter, address(tokens[0]));
         assertEq(system.filter(address(baseOnly), 1).emitter, address(source));
 
         allowed[0][1] = allowed[0][0];
         vm.expectRevert(ReactNet.InvalidConfiguration.selector);
-        new ReactNet(WATCHED, address(source), vaultAddresses(), allowed);
+        new ReactNet(WATCHED, address(source), allowed);
     }
 
     function testPublisherAndVersionedUpdateThroughActualEvent() external {
@@ -81,7 +111,7 @@ contract ReactNetTest is ReactNetTestBase {
         assertEq(published[0].topics[0], bytes32(reactor.WEIGHTS_TOPIC()));
         IReactive.LogRecord memory input = weightsLog(published[0].emitter, published[0].data);
         vm.recordLogs();
-        reactor.react(input);
+        system.dispatch(reactor, input);
         Vm.Log[] memory activated = vm.getRecordedLogs();
         assertEq(activated.length, 1);
         assertEq(activated[0].topics[0], ACTIVATED);
@@ -91,14 +121,12 @@ contract ReactNetTest is ReactNetTestBase {
         assertEq(threshold, reactor.threshold());
         assertEq(hash, keccak256(weights));
         assertEq(reactor.modelVersion(), 1);
-        assertEq(subscriber.modelVersion(), 0);
-        assertEq(subscriber.threshold(), 0);
 
         bytes memory update = constantModel(2, 4, 100, 7);
         vm.prank(PUBLISHER);
         source.publish(update);
         activate(reactor, update);
-        reactor.react(input);
+        reactAsSystem(reactor, input);
         activate(reactor, update);
         assertEq(reactor.modelVersion(), 2);
         assertEq(reactor.threshold(), 100);
@@ -109,13 +137,13 @@ contract ReactNetTest is ReactNetTestBase {
 
     function testIgnoreForeignWeightEvents() external {
         bytes memory update = abi.encode(constantModel(2, 8, 0, 0));
-        reactor.react(weightsLog(WATCHED, update));
+        reactAsSystem(reactor, weightsLog(WATCHED, update));
         IReactive.LogRecord memory input = weightsLog(address(source), update);
-        input.chain_id = 1301;
-        reactor.react(input);
-        input.chain_id = 84532;
-        input.topic_0 = reactor.TRANSFER_TOPIC();
-        reactor.react(input);
+        input.chainId = 1301;
+        reactAsSystem(reactor, input);
+        input.chainId = 84532;
+        input.topic0 = reactor.TRANSFER_TOPIC();
+        reactAsSystem(reactor, input);
         assertEq(reactor.modelVersion(), 0);
     }
 
@@ -128,20 +156,20 @@ contract ReactNetTest is ReactNetTestBase {
         vm.expectRevert(FixedNet.InvalidModel.selector);
         activate(reactor, constantModel(9, 1, 0, type(int16).max));
         vm.expectRevert();
-        reactor.react(weightsLog(address(source), hex"01"));
+        reactAsSystem(reactor, weightsLog(address(source), hex"01"));
         assertEq(reactor.modelVersion(), 1);
     }
 
     function testNoScoringBeforeModelAndHistorySurvivesUpdates() external {
         IReactive.LogRecord memory input = simpleTransfer();
         vm.recordLogs();
-        reactor.react(input);
+        reactAsSystem(reactor, input);
         assertEq(vm.getRecordedLogs().length, 0);
         activate(reactor, model());
         activate(reactor, constantModel(2, 8, 1, 0));
-        ++input.log_index;
+        ++input.logIndex;
         vm.recordLogs();
-        reactor.react(input);
+        reactAsSystem(reactor, input);
         Vm.Log memory result = vm.getRecordedLogs()[0];
         Point memory point = abi.decode(result.data, (Point));
         assertEq(point.features[2], 1024);
@@ -156,21 +184,25 @@ contract ReactNetTest is ReactNetTestBase {
         vm.recordLogs();
         for (uint256 i; i < 12; ++i) {
             IReactive.LogRecord memory input = simpleTransfer();
-            if (i == 0) input.chain_id = 1;
-            if (i == 1) input._contract = address(0);
-            if (i == 2) input.topic_0 = 0;
-            if (i == 3) input.topic_1 = 0;
-            if (i == 4) input.topic_2 = type(uint256).max;
-            if (i == 5) input.topic_3 = 1;
+            if (i == 0) input.chainId = 1;
+            if (i == 1) input.contractAddress = address(0);
+            if (i == 2) input.topic0 = 0;
+            if (i == 3) input.topic1 = 0;
+            if (i == 4) input.topic2 = type(uint256).max;
+            if (i == 5) {
+                input.opCode = 4;
+                // A zero fourth topic still denotes an indexed ERC-721 token ID.
+                input.topic3 = 0;
+            }
             if (i == 6) input.data = hex"";
             if (i == 7) input.data = abi.encode(0);
             if (i == 8) input.data = abi.encode(1, 2);
-            if (i == 9) input.tx_hash = 0;
-            if (i == 10) input.block_number = type(uint256).max;
-            if (i == 11) input.log_index = type(uint256).max;
-            reactor.react(input);
+            if (i == 9) input.txHash = 0;
+            if (i == 10) input.blockNumber = type(uint256).max;
+            if (i == 11) input.logIndex = type(uint256).max;
+            reactAsSystem(reactor, input);
         }
-        reactor.react(original);
+        reactAsSystem(reactor, original);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, 1);
         assertEq(abi.decode(logs[0].data, (Point)).features[2], 0);
@@ -179,17 +211,17 @@ contract ReactNetTest is ReactNetTestBase {
     function testDuplicateAndOutOfOrderEventsAreIgnoredPerChain() external {
         activate(reactor, constantModel(1, 1, 1, 0));
         IReactive.LogRecord memory input = simpleTransfer();
-        input.log_index = 20;
-        reactor.react(input);
+        input.logIndex = 20;
+        reactAsSystem(reactor, input);
         vm.recordLogs();
-        reactor.react(input);
-        --input.log_index;
-        reactor.react(input);
-        --input.block_number;
-        reactor.react(input);
-        input.chain_id = 1301;
-        input._contract = reactor.watchedTokens(2, 0);
-        reactor.react(input);
+        reactAsSystem(reactor, input);
+        --input.logIndex;
+        reactAsSystem(reactor, input);
+        --input.blockNumber;
+        reactAsSystem(reactor, input);
+        input.chainId = 1301;
+        input.contractAddress = reactor.watchedTokens(2, 0);
+        reactAsSystem(reactor, input);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, 1);
         assertEq(abi.decode(logs[0].data, (Point)).features[9], 256);
@@ -198,16 +230,16 @@ contract ReactNetTest is ReactNetTestBase {
     function testUnlistedAndWrongChainEmittersCannotScoreOrAdvanceHistory() external {
         activate(reactor, constantModel(1, 1, -1, 0));
         IReactive.LogRecord memory input = simpleTransfer();
-        input._contract = address(0xF00D);
-        ++input.log_index;
+        input.contractAddress = address(0xF00D);
+        ++input.logIndex;
         vm.recordLogs();
-        reactor.react(input);
-        input._contract = reactor.watchedTokens(1, 0);
-        reactor.react(input);
+        reactAsSystem(reactor, input);
+        input.contractAddress = reactor.watchedTokens(1, 0);
+        reactAsSystem(reactor, input);
         assertEq(vm.getRecordedLogs().length, 0);
 
         vm.recordLogs();
-        reactor.react(simpleTransfer());
+        reactAsSystem(reactor, simpleTransfer());
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, 4);
         assertEq(abi.decode(logs[0].data, (Point)).features[6], 0);
@@ -216,7 +248,7 @@ contract ReactNetTest is ReactNetTestBase {
     function testThresholdUsesInclusiveComparison() external {
         activate(reactor, constantModel(1, 1, -1, -1));
         vm.recordLogs();
-        reactor.react(simpleTransfer());
+        reactAsSystem(reactor, simpleTransfer());
         Vm.Log[] memory logs = vm.getRecordedLogs();
         Point memory point = abi.decode(logs[0].data, (Point));
         assertEq(point.score, point.threshold);
@@ -242,38 +274,50 @@ contract ReactNetTest is ReactNetTestBase {
     function testCoverDebtFundsBothTransportSides() external {
         activate(reactor, constantModel(1, 1, -1, 0));
         IReactive.LogRecord memory input = simpleTransfer();
-        system.setDebt(address(subscriber), 3 wei);
-        vm.deal(address(subscriber), 2 wei);
-        vm.expectRevert(bytes("Insufficient funds"));
-        subscriber.coverDebt();
-        vm.expectRevert(abi.encodeWithSelector(MockBilling.OutstandingDebt.selector, address(subscriber)));
-        system.dispatch(address(subscriber), reactor, input);
-        vm.deal(address(subscriber), 5 wei);
-        subscriber.coverDebt();
-        assertEq(address(subscriber).balance, 2 wei);
-        assertEq(system.debt(address(subscriber)), 0);
+        address reactive = address(reactor);
+        system.setDebt(reactive, 3 wei);
+        vm.expectRevert(abi.encodeWithSelector(AbstractPayer.InsufficientFunds.selector, 3 wei, 1 wei));
+        reactor.coverDebt();
+        (bool sent,) = reactive.call{value: 4 wei}("");
+        assertTrue(sent);
+        assertEq(address(reactor).balance, 5 wei);
+        assertEq(system.debt(reactive), 3 wei);
+        vm.expectRevert(ReactNet.UnauthorizedOwner.selector);
+        vm.prank(WATCHED);
+        reactor.coverDebt();
+        vm.expectRevert(abi.encodeWithSelector(MockBilling.OutstandingDebt.selector, reactive));
+        system.dispatch(reactor, input);
+        reactor.coverDebt();
+        assertEq(address(reactor).balance, 2 wei);
+        assertEq(system.debt(reactive), 0);
+
+        system.setDebt(reactive, 3 wei);
+        system.depositTo{value: 5 wei}(reactive);
+        assertEq(system.debt(reactive), 0);
+        assertEq(system.reserves(reactive), 2 wei);
 
         vm.recordLogs();
-        system.dispatch(address(subscriber), reactor, input);
+        system.dispatch(reactor, input);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, 4);
-        address target = address(vaults[0]);
+        (address requester, ISystemContract.CallbackConfiguration_V_1_0 memory request) = readRequest(logs[1]);
+        address target = request.recipient;
         proxy.setDebt(target, 2 wei);
-        bytes memory payload = abi.decode(logs[1].data, (bytes));
-        uint64 gasLimit = reactor.CALLBACK_GAS();
         vm.expectRevert(abi.encodeWithSelector(MockBilling.OutstandingDebt.selector, target));
-        proxy.deliver(target, gasLimit, payload, RVM_ID);
+        proxy.deliver(target, request.gasLimit, request.payload, requester);
         assertFalse(vaults[0].frozen());
-        vm.deal(target, 2 wei);
-        vaults[0].coverDebt();
+        proxy.depositTo{value: 6 wei}(target);
         assertEq(proxy.debt(target), 0);
-        proxy.deliver(target, gasLimit, payload, RVM_ID);
+        assertEq(proxy.reserves(target), 4 wei);
+        vm.deal(target, 0);
+        proxy.deliver(target, request.gasLimit, request.payload, requester);
         assertTrue(vaults[0].frozen());
         uint256 deliveryDebt = proxy.debt(target);
         assertGt(deliveryDebt, 0);
         vm.expectRevert(abi.encodeWithSelector(MockBilling.OutstandingDebt.selector, target));
-        proxy.deliver(target, gasLimit, payload, RVM_ID);
+        proxy.deliver(target, request.gasLimit, request.payload, requester);
         vm.deal(target, deliveryDebt);
+        vm.prank(OWNER);
         vaults[0].coverDebt();
         assertEq(proxy.debt(target), 0);
     }
@@ -286,39 +330,42 @@ contract ReactNetTest is ReactNetTestBase {
         Vm.Log memory log = vm.getRecordedLogs()[0];
         assertEq(log.topics.length, 3);
         IReactive.LogRecord memory input = simpleTransfer();
-        input.block_number = block.number;
-        input._contract = log.emitter;
-        input.topic_0 = uint256(log.topics[0]);
-        input.topic_1 = uint256(log.topics[1]);
-        input.topic_2 = uint256(log.topics[2]);
+        input.blockNumber = block.number;
+        input.contractAddress = log.emitter;
+        input.topic0 = uint256(log.topics[0]);
+        input.topic1 = uint256(log.topics[1]);
+        input.topic2 = uint256(log.topics[2]);
+        input.opCode = log.topics.length;
         input.data = log.data;
         vm.recordLogs();
-        reactor.react(input);
+        system.dispatch(reactor, input);
         Vm.Log[] memory results = vm.getRecordedLogs();
         assertEq(results.length, 4);
         assertEq(abi.decode(results[0].data, (Point)).features[0], 128);
+        relay(results, 0, bytes32(input.txHash));
+        for (uint256 i; i < 3; ++i) assertTrue(vaults[i].frozen());
     }
 
     function testProxyOverheadCanExhaustDeliveryGasAndSuccessfulDeliveryPays() external {
         activate(reactor, constantModel(1, 1, -1, 0));
         vm.recordLogs();
-        reactor.react(simpleTransfer());
-        Vm.Log memory request = vm.getRecordedLogs()[1];
-        uint64 gasLimit = uint64(uint256(request.topics[3]));
+        reactAsSystem(reactor, simpleTransfer());
+        (address requester, ISystemContract.CallbackConfiguration_V_1_0 memory request) =
+            readRequest(vm.getRecordedLogs()[1]);
+        uint64 gasLimit = request.gasLimit;
         assertEq(gasLimit, 1_000_000);
-        address target = address(vaults[0]);
-        bytes memory payload = abi.decode(request.data, (bytes));
+        address target = request.recipient;
         uint256 openingBalance = target.balance;
 
         proxy.setOverhead(gasLimit - 45_000);
         vm.expectRevert();
-        proxy.deliver(target, gasLimit, payload, RVM_ID);
+        proxy.deliver(target, gasLimit, request.payload, requester);
         assertFalse(vaults[0].frozen());
         assertEq(target.balance, openingBalance);
         assertEq(proxy.debt(target), 0);
 
         proxy.setOverhead(gasLimit - 100_000);
-        proxy.deliver(target, gasLimit, payload, RVM_ID);
+        proxy.deliver(target, gasLimit, request.payload, requester);
         assertTrue(vaults[0].frozen());
         assertLt(target.balance, openingBalance);
         assertEq(address(proxy).balance, openingBalance - target.balance);
@@ -341,17 +388,17 @@ contract ReactNetTest is ReactNetTestBase {
             bytes32 originHash = bytes32(i + 1);
             IReactive.LogRecord memory input = transferLog(fields, originHash);
             vm.recordLogs();
-            reactor.react(input);
+            reactAsSystem(reactor, input);
             Vm.Log[] memory logs = vm.getRecordedLogs();
             assertEq(logs.length, shouldFreeze ? 4 : 1);
             assertEq(logs[0].emitter, address(reactor));
             assertEq(logs[0].topics[0], SCORED);
-            assertEq(logs[0].topics[1], bytes32(input.chain_id));
+            assertEq(logs[0].topics[1], bytes32(input.chainId));
             assertEq(logs[0].topics[2], originHash);
             assertEq(logs[0].topics[3], bytes32(uint256(1)));
             Point memory point = abi.decode(logs[0].data, (Point));
-            assertEq(point.blockNumber, input.block_number);
-            assertEq(point.logIndex, input.log_index);
+            assertEq(point.blockNumber, input.blockNumber);
+            assertEq(point.logIndex, input.logIndex);
             assertEq(point.score, score);
             assertEq(point.freezeRequested, shouldFreeze);
             assertEq(point.baseline, baseline);
@@ -366,18 +413,27 @@ contract ReactNetTest is ReactNetTestBase {
 
     function relay(Vm.Log[] memory logs, int256 score, bytes32 originHash) private {
         for (uint256 j; j < 3; ++j) {
-            Vm.Log memory request = logs[j + 1];
-            assertEq(request.emitter, address(reactor));
-            assertEq(request.topics[0], CALLBACK);
-            assertEq(uint256(request.topics[1]), reactor.chainId(j));
-            assertEq(address(uint160(uint256(request.topics[2]))), address(vaults[j]));
-            uint64 gasLimit = uint64(uint256(request.topics[3]));
-            assertEq(gasLimit, reactor.CALLBACK_GAS());
-            assertEq(gasLimit, 1_000_000);
-            bytes memory payload = abi.decode(request.data, (bytes));
-            assertEq(payload, abi.encodeCall(Vault.freeze, (address(0), score, originHash)));
-            proxy.deliver(address(vaults[j]), gasLimit, payload, RVM_ID);
+            (address requester, ISystemContract.CallbackConfiguration_V_1_0 memory request) = readRequest(logs[j + 1]);
+            assertEq(requester, address(reactor));
+            assertEq(request.chainId, reactor.chainId(j));
+            assertEq(request.recipient, address(vaults[j]));
+            assertEq(request.gasLimit, 1_000_000);
+            assertEq(request.payload, abi.encodeCall(Vault.freeze, (address(0), score, originHash)));
+            proxy.deliver(request.recipient, request.gasLimit, request.payload, requester);
             assertTrue(vaults[j].processed(originHash));
         }
+    }
+
+    function readRequest(Vm.Log memory log)
+        private
+        pure
+        returns (address requester, ISystemContract.CallbackConfiguration_V_1_0 memory request)
+    {
+        assertEq(log.emitter, SYSTEM_ADDRESS);
+        assertEq(log.topics[0], CALLBACK_REQUESTED);
+        requester = address(uint160(uint256(log.topics[1])));
+        request.chainId = uint256(log.topics[2]);
+        request.recipient = address(uint160(uint256(log.topics[3])));
+        (request.gasLimit, request.payload) = abi.decode(log.data, (uint64, bytes));
     }
 }

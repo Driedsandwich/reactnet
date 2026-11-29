@@ -4,6 +4,7 @@ import {
   type Address, type Hash, type Hex,
 } from 'viem'
 import { z } from 'zod'
+import config from '../config/chains.json' with { type: 'json' }
 
 export const scored = parseAbiItem(
   'event Scored(uint256 indexed chainId, bytes32 indexed originTx, uint32 indexed version, uint64 originBlock, uint32 logIndex, int256 score, int256 threshold, uint16[10] features, int256[10] contributions, int256 baseline, bool freezeRequested)',
@@ -74,8 +75,8 @@ export function uintFromEnv(name: string) {
 }
 
 export function logPageSize() {
-  const size = process.env.REACTVM_LOG_PAGE_SIZE ? uintFromEnv('REACTVM_LOG_PAGE_SIZE') : 2_000n
-  if (size === 0n) throw new Error('REACTVM_LOG_PAGE_SIZE must be positive')
+  const size = process.env.REACTNET_LOG_PAGE_SIZE ? uintFromEnv('REACTNET_LOG_PAGE_SIZE') : 2_000n
+  if (size === 0n) throw new Error('REACTNET_LOG_PAGE_SIZE must be positive')
   return size
 }
 
@@ -92,10 +93,11 @@ export async function readTelemetry(query: Query): Promise<Telemetry[]> {
     return query.latest ? matches.slice(-1) : matches
   }
 
-  const address = envAddress('REACTVM_CONTRACT_ADDRESS')
-  const first = uintFromEnv('REACTVM_FROM_BLOCK')
+  const address = envAddress('REACTIVE_ADDRESS')
+  const first = uintFromEnv('REACTIVE_FROM_BLOCK')
   const pageSize = logPageSize()
-  const client = createPublicClient({ transport: http(requireEnv('REACTVM_RPC_URL')) })
+  const client = createPublicClient({ transport: http(requireEnv('LASNA_RPC_URL')) })
+  if (await client.getChainId() !== config.reactive.chainId) throw new Error('Wrong chain ID from LASNA_RPC_URL')
   let end = await client.getBlockNumber()
   const matched: Telemetry[] = []
   while (end >= first) {
@@ -106,7 +108,7 @@ export async function readTelemetry(query: Query): Promise<Telemetry[]> {
       : await client.getLogs({ ...range, event: activated })
     const page = order(logs.filter((log) => !log.removed).map((log) => {
       if (log.blockNumber === null || log.logIndex === null || log.transactionHash === null) {
-        throw new Error('Expected mined ReactVM log')
+        throw new Error('Expected mined Lasna log')
       }
       return {
         args: log.args,
