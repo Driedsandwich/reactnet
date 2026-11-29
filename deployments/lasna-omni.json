@@ -1,0 +1,96 @@
+{
+  "format": "reactnet-omni-v1",
+  "complete": true,
+  "configuration": {
+    "deployer": "0x4e518f0df5449C77C927D0229d86fBf824B1AEC7",
+    "watched": "0x1bBAe88f1d11b9Fd5828D912F7ffD26653f2aF0a",
+    "vaultOwner": "0x4e518f0df5449C77C927D0229d86fBf824B1AEC7",
+    "publisher": "0x4e518f0df5449C77C927D0229d86fBf824B1AEC7",
+    "unfreezeDelaySeconds": "600",
+    "vaultBillingReserveWei": "100000000000000",
+    "vaultInitialFundingWei": "200000000000000",
+    "watchedTokens": {
+      "ethereumSepolia": [
+        "0x0000000000000000000000000000000000000000",
+        "0x0000000000000000000000000000000000000000"
+      ],
+      "unichainSepolia": [
+        "0x0000000000000000000000000000000000000000",
+        "0x0000000000000000000000000000000000000000"
+      ]
+    },
+    "depositsWei": {
+      "lasna": "150000000000000000",
+      "baseSepolia": "500000000000000",
+      "ethereumSepolia": "500000000000000",
+      "unichainSepolia": "500000000000000"
+    },
+    "providers": {
+      "lasna": "0x8888888888888888888888888888888888888888",
+      "baseSepolia": "0x476F44b11F5C942c58f4c8E3d0300E5710743585",
+      "ethereumSepolia": "0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4",
+      "unichainSepolia": "0x775c9B990ADe401060B78D0e98684eEf8d2466C1"
+    }
+  },
+  "origins": {
+    "weightSource": {
+      "transactionHash": "0xe0022741167296a41c885c9525ad1517bae201c06522f6564355e7e2997f5b26",
+      "blockNumber": "65231249",
+      "address": "0x306e791346ecBFe8FB65d25B6d2C46760c3780d2"
+    },
+    "demoTokenA": {
+      "transactionHash": "0xaab082588b5f3ee428c7f427c57d63ca4b2215fa23aeb132627c87b155ce5d8e",
+      "blockNumber": "65231259",
+      "address": "0xB1d36636e01B03E90ff1cf3938272b2eac633a0B"
+    },
+    "demoTokenB": {
+      "transactionHash": "0xa393c8cecc6c92afb52470926a6903255951b607dd2fb7452de9815276b67a10",
+      "blockNumber": "65231269",
+      "address": "0x9Fd543C64fa8922fdC24b986028E4e69Ca30C866"
+    }
+  },
+  "reactive": {
+    "transactionHash": "0x7181aaadecc600c7e6ccac3d29504b7bad8bac8d9192440ed0fb8d19eecab963",
+    "blockNumber": "9547501",
+    "address": "0x08FCF85Aa37EC16CEab3102F77e6E5f02F17364F"
+  },
+  "vaults": {
+    "baseSepolia": {
+      "transactionHash": "0xd0c9b2094562fe1c83a3c3e29acdaf2b11ea090a827b4b6e56ff18b85a722d12",
+      "blockNumber": "65231319",
+      "address": "0x184778175c2BA99f20E7E8455b276d0E081A4cfB"
+    },
+    "ethereumSepolia": {
+      "transactionHash": "0xf5c0699a14bfafbb8b5cb604aef077c74e8f8ea20712f0ad27168a5420473b04",
+      "blockNumber": "12237783",
+      "address": "0xc58C1C438C0aBE89D4A6f8C0D38d2a1a6F08acce"
+    },
+    "unichainSepolia": {
+      "transactionHash": "0xc49117213efb8789fbcf43d72c01b26c26ac283b16fd12349d7a1e2546fed149",
+      "blockNumber": "69115722",
+      "address": "0x4c04d82a53a0B7D9a4B4325fa36b0c4A1c197933"
+    }
+  },
+  "wiring": {
+    "transactionHash": "0x0a0e5cbfa6d80250dfede86a7de7a6e5ab7036c182eae2ed9ff54e608877e1a3",
+    "blockNumber": "9547525"
+  },
+  "deposits": {
+    "lasna": {
+      "transactionHash": "0x940549e5251ad2c039e91194ba9e50a6877d1964d5fa9e600665c7dc2416490d",
+      "blockNumber": "9547530"
+    },
+    "baseSepolia": {
+      "transactionHash": "0x03478b81618ad3939a91d36e72da90c518f07b31aff9f1eca08a38f9ec22d280",
+      "blockNumber": "65231463"
+    },
+    "ethereumSepolia": {
+      "transactionHash": "0xf30b5234178aa03bff2e8b4145e26b9462b7c49c102be36c6fda32b0e507c5df",
+      "blockNumber": "12237785"
+    },
+    "unichainSepolia": {
+      "transactionHash": "0x3851a9fa16ace03de1cb8e5523d26b328752c448c032f2a5baa3abed818b5af0",
+      "blockNumber": "69115746"
+    }
+  }
+}
