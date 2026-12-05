@@ -2,6 +2,24 @@
 
 ReactNet watches outbound ERC-20 transfers from one wallet at configured token contracts on Base Sepolia, Ethereum Sepolia and Unichain Sepolia. A small neural network scores each transfer in the context of the preceding transfers. When the score reaches the model's threshold, ReactNet requests a freeze of the owner's vault on all three chains. The vaults hold native currency or ERC-20 tokens. The demo uses a watched wallet distinct from the vault owner, so control of the watched key alone gives no vault withdrawal or recovery authority.
 
+## Testnet run
+
+One run on 2026-11-29 UTC on Base Sepolia, Ethereum Sepolia, Unichain Sepolia and Reactive Lasna. After a warm-up of four transfers and the version 1 model activation on Lasna, a burst of six transfers from the watched wallet to new recipients (Base Sepolia block 65233842) was scored by six `react()` executions on Lasna (block 9547972). Four scored above the threshold and each requested three freeze callbacks, and the record lists four `Frozen` callback transactions on each of the three vaults. The first burst after warm-up hit outstanding reactive debt and did not execute; the contract was topped up with `depositTo` and the burst was sent again, which is the run recorded here.
+
+| Step | Chain | Transaction (first listed in the record) |
+| --- | --- | --- |
+| Origin transfer, first of six | Base Sepolia | `0xb456648b…9993` |
+| `react()` execution, first of four above threshold (3 callbacks) | Lasna | `0x22c45e6b…2f33` |
+| `Frozen` callback | Base Sepolia | `0xafb08b11…fc43` |
+| `Frozen` callback | Unichain Sepolia | `0x6e37b11c…c213` |
+| `Frozen` callback | Ethereum Sepolia | `0x1a69a8c0…0ad8` |
+
+The record lists the six origin, six reaction and twelve callback transactions in separate groups and does not pair each one with the next step. Block timestamps put the first Base callback (block 65233847) one second after the origin block, from one run only.
+
+Records: [`deployments/DEMO_RUN_2026-11-30.md`](deployments/DEMO_RUN_2026-11-30.md) (full hashes, contract addresses, model activation and warm-up) and [`deployments/lasna-omni.json`](deployments/lasna-omni.json) (deployment stages).
+
+Demo video: https://youtu.be/4fj5d9FMoVU
+
 ## Why Reactive
 
 The origin log is the input to `react()`. ReactNet on Lasna updates the transfer history, runs the integer neural network, and emits the features, score and model version and sends any callback requests in the same reaction transaction. The callback carries the triggering origin transaction hash and score. An observer with access to the reaction receipt can tie the decision to that transaction and inspect the model used. A cron job, keeper or external model would add an operator that must observe the log, run the scorer and submit the result. Reactive provides event-triggered execution and cross-chain callback routing for this design.
@@ -193,4 +211,4 @@ Raw token units vary with token decimals and value. The model uses raw order, a 
 
 The immutable publisher can replace weights and threshold for every vault by publishing a higher version from the trusted Base source. A compromised publisher can make all scores trigger or suppress future alerts. Vaults require both the configured proxy caller and the immutable ReactNet address injected by that proxy. Owner withdrawals leave the native billing reserve. The configured service provider can charge the contract balance for fees, and the owner can clear outstanding debt with `coverDebt()`. Fund the contracts for the demo before generating events. The per-vault replay map grows with unique freeze hashes. A freeze protects funds held by the vault when its callback arrives. Transfers already sent by the watched wallet have already taken effect. Cross-chain delivery is asynchronous and can stop or arrive on different chains at different times, including when debt is outstanding.
 
-The test suite, local gas probes, CLI, MCP stdio and simulated RPC reader were exercised locally. The deployment script was exercised on four Anvil chains using the configured chain IDs, a mock Lasna system and mock destination proxies. The CLI also read `ModelActivated` and `Scored` from the deployed ReactNet on the Anvil Lasna instance through `eth_getLogs`. Live subscription registration, activation, callback delivery, funding, recovery, network gas and latency remain unverified. Slither was not run. For the hackathon submission, publish the repository after review and record the three vault addresses, the Lasna subscriber address, the Base weight source address, and a real transfer with its destination callback receipts. Include the model activation and reaction hashes when available. A demo recording under three minutes can use 30 seconds for the architecture, 45 for the normal and burst transfers, 60 for the receipts, and 30 for the CLI explanation and limitations. Deployment evidence and the recording are pending.
+The test suite, local gas probes, CLI, MCP stdio and simulated RPC reader were exercised locally. The deployment script was exercised on four Anvil chains using the configured chain IDs, a mock Lasna system and mock destination proxies. The CLI also read `ModelActivated` and `Scored` from the deployed ReactNet on the Anvil Lasna instance through `eth_getLogs`. A testnet run on 2026-11-29 UTC (see Testnet run above and `deployments/DEMO_RUN_2026-11-30.md`) recorded the deployment and funding, the version 1 model activation on Lasna, six `react()` executions for one burst, and `Frozen` callbacks on all three vaults. Vault recovery with `unfreeze()`, network gas and a latency distribution are not recorded; timing is from one run. Slither was not run.
