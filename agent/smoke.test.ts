@@ -70,6 +70,9 @@ test('MCP stdio exposes and runs all three read tools', async () => {
       assert.ok(Array.isArray(content) && content[0]?.type === 'text')
       assert.ok(JSON.parse(content[0].text)[key])
     }
+    const misspelled = await client.callTool({ name: 'explain_freeze', arguments: { originTx: origin, chain: 84532 } })
+    assert.equal(misspelled.isError, true)
+    assert.match(JSON.stringify(misspelled.content), /chain/)
   } finally {
     await client.close()
   }
