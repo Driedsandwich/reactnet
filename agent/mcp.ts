@@ -27,11 +27,11 @@ server.registerTool('model_version', {
 }, () => read(modelVersion))
 
 server.registerTool('explain_freeze', {
-  description: 'Find evaluations requesting freezes for a given origin transaction. Delivery status is separate.',
-  inputSchema: {
-    originTx: z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe('Origin Transfer transaction hash'),
-    chainId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-  },
+  description: 'Find evaluations requesting freezes for a given origin transaction. An empty decisions list means that no recorded evaluation requested a freeze for this hash and chain; check both before you conclude. Delivery status is separate.',
+  inputSchema: z.object({
+    originTx: z.string().regex(/^0x[0-9a-fA-F]{64}$/, 'Use a full transaction hash: 0x and 64 hex digits.').describe('Origin Transfer transaction hash'),
+    chainId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().describe('Origin chain ID as a number, for example 84532 for Base Sepolia. Omit to search every chain.'),
+  }).strict(),
   annotations,
 }, ({ originTx, chainId }) => read(() => explainFreeze(
   hashSchema.parse(originTx), chainId === undefined ? undefined : BigInt(chainId),
