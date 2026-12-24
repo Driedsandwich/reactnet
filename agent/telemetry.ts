@@ -23,6 +23,7 @@ export const hashSchema = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform((has
 const hexSchema = z.string().regex(/^0x(?:[0-9a-fA-F]{2})*$/).transform((hex) => hex as Hex)
 const snapshotSchema = z.object({
   format: z.literal('reactnet-telemetry-v1'),
+  sample: z.boolean().optional(),
   logs: z.array(z.object({
     blockNumber: z.string().regex(/^\d+$/).transform(BigInt),
     logIndex: z.number().int().nonnegative(),
@@ -78,6 +79,16 @@ export function logPageSize() {
   const size = process.env.REACTNET_LOG_PAGE_SIZE ? uintFromEnv('REACTNET_LOG_PAGE_SIZE') : 2_000n
   if (size === 0n) throw new Error('REACTNET_LOG_PAGE_SIZE must be positive')
   return size
+}
+
+/** Says that an answer comes from a snapshot file. Undefined when the live chain is read. */
+export async function snapshotNote() {
+  const path = process.env.REACTNET_SNAPSHOT
+  if (!path) return undefined
+  const { sample } = snapshotSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+  return sample
+    ? 'Sample data: synthetic demo data, not a real transfer or freeze.'
+    : 'Read from the REACTNET_SNAPSHOT file, not from the live chain. Treat it as sample data unless it is a real export.'
 }
 
 export async function readTelemetry(query: Query): Promise<Telemetry[]> {

@@ -69,10 +69,20 @@ test('MCP stdio exposes and runs all three read tools', async () => {
       const content = result.content
       assert.ok(Array.isArray(content) && content[0]?.type === 'text')
       assert.ok(JSON.parse(content[0].text)[key])
+      assert.match(JSON.parse(content[0].text).sample, /Sample data/)
     }
     const misspelled = await client.callTool({ name: 'explain_freeze', arguments: { originTx: origin, chain: 84532 } })
     assert.equal(misspelled.isError, true)
     assert.match(JSON.stringify(misspelled.content), /chain/)
+    for (const [name, input, message] of [
+      ['explain_freeze', { originTx: origin, chain_id: 1 }, /"chain_id"[^]*chainId \(optional\)/],
+      ['explain_freeze', {}, /originTx \(required\)/],
+      ['current_score', { chainId: 1 }, /takes no arguments/],
+    ] as const) {
+      const refused = await client.callTool({ name, arguments: input })
+      assert.equal(refused.isError, true)
+      assert.match((refused.content as { text: string }[])[0].text, message)
+    }
   } finally {
     await client.close()
   }
