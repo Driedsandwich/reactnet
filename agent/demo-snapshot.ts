@@ -32,4 +32,4 @@ const activation = {
   ]),
   transactionHash: makeHash(1000), blockNumber: '9', logIndex: 0,
 }
-process.stdout.write(toJson({ format: 'reactnet-telemetry-v1', logs: [activation, ...scores.slice(0, firstAlert + 1)] }) + '\n')
+process.stdout.write(toJson({ format: 'reactnet-telemetry-v1', sample: true, logs: [activation, ...scores.slice(0, firstAlert + 1)] }) + '\n')
